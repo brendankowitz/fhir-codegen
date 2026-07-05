@@ -513,6 +513,16 @@ public partial class PackageLoader : IDisposable
                     }
                     break;
 
+                case FhirReleases.FhirSequenceCodes.R6:
+                    {
+                        // R6 (ballot) content is parsed with the R5-canonical model. The System.Text.Json
+                        // path already tolerates unrecognized elements (Ostrich mode on _jsonOptions); the
+                        // POCO path is strict, so parse it leniently to skip new-in-R6 elements
+                        // (e.g. SearchParameter.aliasCode) instead of failing the whole load.
+                        r = ParseContentsPoco(fileExtension, path, lenient: true);
+                    }
+                    break;
+
                 default:
                 case FhirReleases.FhirSequenceCodes.R5:
                     {
@@ -1081,6 +1091,16 @@ public partial class PackageLoader : IDisposable
                             case FhirReleases.FhirSequenceCodes.R4B:
                                 {
                                     r = ParseContents43(fileExtension, path: path);
+                                }
+                                break;
+
+                            case FhirReleases.FhirSequenceCodes.R6:
+                                {
+                                    // R6 (ballot) content is parsed with the R5-canonical model. The System.Text.Json
+                                    // path already tolerates unrecognized elements (Ostrich mode on _jsonOptions); the
+                                    // POCO path is strict, so parse it leniently to skip new-in-R6 elements
+                                    // (e.g. SearchParameter.aliasCode) instead of failing the whole load.
+                                    r = ParseContentsPoco(fileExtension, path, lenient: true);
                                 }
                                 break;
 
