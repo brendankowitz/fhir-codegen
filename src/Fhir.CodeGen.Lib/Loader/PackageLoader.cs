@@ -54,6 +54,12 @@ internal static partial class PackageLoaderLogMessages
     [LoggerMessage(Level = LogLevel.Error, Message = "Unsupported parse format {mime} for {style}")]
     internal static partial void LogInvalidFormat(this ILogger logger, string style, string mime);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "R6 tolerant parsing: leniently parsed {resourceType} from {path}, skipping {skippedCount} unrecognized element(s): {details}")]
+    internal static partial void LogR6SkippedElements(this ILogger logger, string resourceType, string path, int skippedCount, string details);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "R6 tolerant parsing: skipping FHIR type {fhirType} - not recognized by the R5 model used by this generator")]
+    internal static partial void LogR6SkippedUnknownType(this ILogger logger, string fhirType);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Package {actual} loaded in place of {requested}")]
     internal static partial void LogPackageSubstitutionSuccess(this ILogger logger, string requested, string actual);
 
@@ -860,6 +866,13 @@ public partial class PackageLoader : IDisposable
                     {
                         netType = typeof(CapabilityStatement);
                     }
+                    else if (definitions.FhirSequence == FhirReleases.FhirSequenceCodes.R6)
+                    {
+                        // R6 (ballot) may declare resource types the R5-canonical model does not know
+                        // (e.g. DeviceAlert). Skip them rather than failing the whole load.
+                        _logger.LogR6SkippedUnknownType(rt);
+                        continue;
+                    }
                     else
                     {
                         throw new Exception($"Failed to find .NET type for FHIR type {rt}");
@@ -981,6 +994,23 @@ public partial class PackageLoader : IDisposable
                         case FhirReleases.FhirSequenceCodes.R4B:
                             {
                                 r = ParseContents43(fileExtension, path: path);
+                            }
+                            break;
+
+                        case FhirReleases.FhirSequenceCodes.R6:
+                            {
+                                // R6 (ballot) content is parsed with the R5-canonical model. The System.Text.Json
+                                // path already tolerates unrecognized elements (Ostrich mode on _jsonOptions); the
+                                // POCO path is strict, so parse it leniently to skip new-in-R6 elements
+                                // (e.g. SearchParameter.aliasCode) instead of failing the whole load.
+                                if (_jsonModel == LoaderOptions.JsonDeserializationModel.SystemTextJson)
+                                {
+                                    r = ParseContentsSystemTextStream(fileExtension, netType, path: path);
+                                }
+                                else
+                                {
+                                    r = ParseContentsPoco(fileExtension, path, lenient: true);
+                                }
                             }
                             break;
 
@@ -1176,7 +1206,7 @@ public partial class PackageLoader : IDisposable
     /// <param name="path">   (Optional) Full pathname of the file.</param>
     /// <param name="content">(Optional) The content.</param>
     /// <returns>A TResource?</returns>
-    public object? ParseContentsPoco(string format, string path = "", string content = "")
+    public object? ParseContentsPoco(string format, string path = "", string content = "", bool lenient = false)
     {
         switch (format.ToLowerInvariant())
         {
@@ -1199,6 +1229,11 @@ public partial class PackageLoader : IDisposable
                     // always use lenient parsing
                     Resource parsed = _jsonParser.DeserializeResource(content);
                     return parsed;
+                }
+                catch (DeserializationFailedException dfe) when (lenient && dfe.PartialResult is Resource partial)
+                {
+                    _logger.LogR6SkippedElements(partial.TypeName, path, dfe.Exceptions.Count, dfe.Message);
+                    return partial;
                 }
                 catch (Exception ex)
                 {
@@ -1224,6 +1259,11 @@ public partial class PackageLoader : IDisposable
                     // always use lenient parsing
                     Resource parsed = _xmlParser.DeserializeResource(content);
                     return parsed;
+                }
+                catch (DeserializationFailedException dfe) when (lenient && dfe.PartialResult is Resource partial)
+                {
+                    _logger.LogR6SkippedElements(partial.TypeName, path, dfe.Exceptions.Count, dfe.Message);
+                    return partial;
                 }
                 catch (Exception ex)
                 {
